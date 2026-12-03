@@ -92,6 +92,12 @@ public class GlobalExceptionHandler {
                 "This token was just updated by someone else. Refresh and try again.", Map.of(), request);
     }
 
+    // The AI is off or not responding. Only the assistant is affected; booking keeps working.
+    @ExceptionHandler(AssistantUnavailableException.class)
+    public ResponseEntity<ApiError> handleAssistantUnavailable(AssistantUnavailableException ex, HttpServletRequest request) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), Map.of(), request);
+    }
+
     // Last resort: log the real error, never send it to the client.
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleUnexpected(Exception ex, HttpServletRequest request) {

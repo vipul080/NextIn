@@ -41,6 +41,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/tokens/*/cancel").permitAll()
                         // Must come before the staff "queue/**" rule below: the first matching rule wins.
                         .requestMatchers(HttpMethod.GET, "/api/doctors/*/queue/stream").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/clinics/*/assistant").permitAll()
 
                         // Admin only: set up clinics, doctors and staff accounts
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

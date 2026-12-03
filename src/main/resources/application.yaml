@@ -23,6 +23,23 @@ spring:
   autoconfigure:
     exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
+  # AI booking assistant (Google Gemini via Spring AI).
+  # AI_PROVIDER=google-genai turns it on (needs GEMINI_API_KEY); anything else (default "none") turns it off,
+  # so the app still starts without a key and the assistant answers 503.
+  ai:
+    model:
+      chat: ${AI_PROVIDER:none}
+    chat:
+      client:
+        enabled: false   # AssistantService builds its own ChatClient, only when a model exists
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          options:
+            model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+            temperature: 0.2
+
 server:
   port: 8081
 

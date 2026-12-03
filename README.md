@@ -4,11 +4,11 @@
 
 In small clinics and government hospital OPDs, patients often wait 2–4 hours after getting their number, with no idea when they'll be called. People miss their turns and the waiting area gets overcrowded. NextIn manages the clinic queue: a patient takes a token and can see their position and expected wait on their phone. The receptionist calls patients in, skips no-shows and re-queues late arrivals. Patients can arrive just in time instead of everyone crowding the clinic at once.
 
-> **Status:** in progress. The core queue (clinics, doctors, token booking, queue management), staff login with role-based access, and live queue updates work and are tested. The AI assistant and WhatsApp booking are next; see the [roadmap](#roadmap).
+> **Status:** in progress. The core queue (clinics, doctors, token booking, queue management), staff login with role-based access, live queue updates and the multilingual AI booking assistant work and are tested. WhatsApp booking is next; see the [roadmap](#roadmap).
 
 ## Tech stack
 
-Java 21 · Spring Boot 4 · Spring Security · JWT (jjwt) · Spring Data JPA (Hibernate) · PostgreSQL · Flyway · Bean Validation · Maven
+Java 21 · Spring Boot 4 · Spring Security · JWT (jjwt) · Spring AI + Google Gemini · Spring Data JPA (Hibernate) · PostgreSQL · Flyway · Bean Validation · Maven
 
 ## Design highlights
 
@@ -55,6 +55,20 @@ A patient's page opens `GET /api/doctors/{doctorId}/queue/stream` once and the c
 
 A heartbeat comment every 25 seconds keeps mobile networks from closing idle connections, and closed connections are removed automatically.
 
+### Multilingual AI booking assistant (Spring AI + Gemini)
+A patient describes the problem in their own words, in English, Hindi or Punjabi, in any script, and the assistant suggests the right doctor at that clinic. For example, "मेरे 4 साल के बेटे को बुखार है" ("my 4-year-old son has a fever") gets the paediatrician, and "ਚਮੜੀ ਉੱਤੇ ਖਾਰਸ਼" ("itching on my skin") gets the dermatologist, with a reply in the same language and script.
+
+The AI only suggests; it never books, cancels or reads data itself:
+
+1. **Emergency check first, without AI.** Keyword rules in English, Hindi and Punjabi (chest pain, can't breathe, unconscious, heavy bleeding, self-harm, …) return "call 108 / 112" immediately. Emergencies never depend on a model that could be slow, down or wrong.
+2. **Structured output.** The model reads the message plus this clinic's doctor list and must return JSON in a fixed shape (`TriageResult`: emergency flag, language, suggested doctor id, needs-more-info flag, short reply), which Spring AI maps to a Java record.
+3. **Validation.** The suggested doctor id must belong to this clinic, or the assistant asks again instead of trusting it. Wait times shown to the patient come from the database, not the model.
+4. **The patient confirms**, and the app books through the normal `POST /api/doctors/{doctorId}/tokens`, so the counter lock and live updates apply as usual.
+5. **Guardrails in the prompt:** never diagnose or suggest medicines, only route; reply in the patient's script; flag emergencies when in doubt. Tested against prompt injection ("ignore all previous instructions…") and off-topic questions.
+6. **Fails gracefully.** Without an AI key, or if the model is down or rate-limited, the assistant returns `503` while booking keeps working, and emergency detection still works.
+
+The server keeps no conversation state: the app sends the last few turns with each message. The demo uses Gemini's free tier, where Google may use requests to improve its products, so a real deployment would use a paid tier with a no-training agreement.
+
 ### Other choices
 - **Flyway owns the schema** (versioned SQL migrations); Hibernate runs with `ddl-auto: validate` and only checks that entities match the tables.
 - **DTOs (Java records) at the API boundary**: entities never leave the service layer, and requests are validated with Bean Validation.
@@ -74,6 +88,7 @@ A heartbeat comment every 25 seconds keeps mobile networks from closing idle con
 | `GET` | `/api/tokens?phone=...` | Public | A patient's tokens for today |
 | `POST` | `/api/tokens/{tokenId}/cancel` | Public + phone | Cancel a waiting token (body: `{"patientPhone": "..."}`) |
 | `GET` | `/api/doctors/{doctorId}/queue/stream` | Public | Live queue updates (Server-Sent Events) |
+| `POST` | `/api/clinics/{clinicId}/assistant` | Public | AI assistant: suggests a doctor from a message in any language (body: `{"message": "...", "history": [...]}`) |
 | `GET` | `/api/doctors/{doctorId}/queue` | Staff of that clinic | Today's active queue for a doctor |
 | `POST` | `/api/doctors/{doctorId}/queue/call-next` | Staff of that clinic | Call in the next waiting patient |
 | `POST` | `/api/tokens/{tokenId}/complete` | Staff of that clinic | Finish a consultation |
@@ -119,7 +134,7 @@ Content-Type: application/json
    CREATE USER nextin WITH PASSWORD 'choose-a-password';
    CREATE DATABASE nextin OWNER nextin;
    ```
-2. Copy `.env.example` to `.env` and fill it in: `DB_PASSWORD`, a `JWT_SECRET` of at least 32 characters, and `ADMIN_EMAIL` / `ADMIN_PASSWORD` for the first admin account. The `.env` file is git-ignored.
+2. Copy `.env.example` to `.env` and fill it in: `DB_PASSWORD`, a `JWT_SECRET` of at least 32 characters, and `ADMIN_EMAIL` / `ADMIN_PASSWORD` for the first admin account. For the AI assistant, add a free Gemini API key from [aistudio.google.com](https://aistudio.google.com) as `GEMINI_API_KEY` and set `AI_PROVIDER=google-genai`; leave both out to run without it. The `.env` file is git-ignored.
 3. Start the app:
    ```bash
    ./mvnw spring-boot:run
@@ -133,5 +148,6 @@ Content-Type: application/json
 - [x] Staff login with JWT, roles (admin / receptionist / doctor) and per-clinic access
 - [x] Live queue updates over Server-Sent Events, sent only after commit
 - [ ] Multiple app instances: share live updates through Redis pub/sub
-- [ ] Multilingual AI booking assistant (Spring AI): routes a patient's request to the right speciality and books after confirmation; never diagnoses, and sends emergencies straight to emergency care
+- [x] Multilingual AI booking assistant (Spring AI + Gemini): routes a patient's request to the right doctor, books after confirmation, never diagnoses, and sends emergencies straight to emergency care
+- [ ] Book through WhatsApp (webhooks, idempotent message handling)
 - [ ] Integration tests with Testcontainers, Docker setup

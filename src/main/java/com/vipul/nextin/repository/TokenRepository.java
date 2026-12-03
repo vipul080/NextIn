@@ -22,6 +22,9 @@ public interface TokenRepository extends JpaRepository<Token, Long> {
 
     boolean existsByDoctorIdAndQueueDateAndStatus(Long doctorId, LocalDate queueDate, TokenStatus status);
 
+    // How many patients are still in a doctor's queue today (waiting + with the doctor).
+    long countByDoctorIdAndQueueDateAndStatusIn(Long doctorId, LocalDate queueDate, Collection<TokenStatus> statuses);
+
     // How many WAITING patients are ahead of a given token number.
     long countByDoctorIdAndQueueDateAndStatusAndTokenNumberLessThan(
             Long doctorId, LocalDate queueDate, TokenStatus status, Integer tokenNumber);
