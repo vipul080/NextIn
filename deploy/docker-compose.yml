@@ -1,0 +1,78 @@
+# Production stack for a small (1 GB) VM: Caddy (web app + HTTPS) -> Spring Boot -> PostgreSQL.
+# Only Caddy is reachable from outside. Memory limits fit a 1 GB Oracle Always Free VM plus swap.
+#
+# Use deploy/deploy.sh, which builds the jar and the React app on your machine first and then runs:
+#   docker compose up -d --build
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
+    environment:
+      POSTGRES_DB: nextin
+      POSTGRES_USER: nextin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?missing DB_PASSWORD}
+    volumes:
+      - db_data:/var/lib/postgresql
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nextin -d nextin"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      dockerfile: app.Dockerfile
+    networks:
+      default:
+        # Unique name, so a proxy shared with another stack never reaches that stack's "app".
+        aliases: [nextin-app]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: nextin
+      DB_USERNAME: nextin
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?missing JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      AI_PROVIDER: ${AI_PROVIDER:-none}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      APP_DEMO_DATA: ${APP_DEMO_DATA:-true}
+      SHOW_SQL: "false"
+      PORT: "8080"
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "8"
+      JAVA_TOOL_OPTIONS: -Xmx320m -Xss512k -XX:MaxMetaspaceSize=160m -XX:+UseSerialGC
+    mem_limit: 560m
+
+  web:
+    build:
+      context: .
+      dockerfile: web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?missing SITE_ADDRESS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 96m
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:

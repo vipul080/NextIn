@@ -4,6 +4,8 @@
 
 **A clinic queue system (Spring Boot backend + React web app), so patients can wait at home instead of in a crowded waiting room.**
 
+**Live demo:** https://129-225-64-168.sslip.io (runs on an Oracle Cloud VM, with two sample clinics)
+
 In small clinics and government hospital OPDs, patients often wait 2–4 hours after getting their number, with no idea when they'll be called. People miss their turns and the waiting area gets overcrowded. NextIn manages the clinic queue: a patient takes a token and can see their position and expected wait on their phone. The receptionist calls patients in, skips no-shows and re-queues late arrivals. Patients can arrive just in time instead of everyone crowding the clinic at once.
 
 > **Status:** in progress. The core queue (clinics, doctors, token booking, queue management), staff login with role-based access, live queue updates and the multilingual AI booking assistant work and are tested. WhatsApp booking is next; see the [roadmap](#roadmap).
@@ -166,32 +168,28 @@ docker run -p 8080:8080 --env-file .env -e DB_HOST=host.docker.internal nextin
 
 Then open `http://localhost:8080`. Page routes like `/clinics/1` are served by the backend as the React app, so direct links and refreshes work.
 
-## Deploying (one Linux VM, e.g. Oracle Cloud Always Free)
+## Deploying (Oracle Cloud Always Free, 1 GB VM)
 
-`docker-compose.yml` runs the whole production setup on a single server:
+The production setup in `deploy/` runs on a single small VM with Docker Compose:
 
 ```
-Internet ──HTTPS──► Caddy (automatic Let's Encrypt certificate) ──► NextIn ──► PostgreSQL
+Internet ──HTTPS──► Caddy ──┬── React app (static files)
+                            └── /api ──► Spring Boot ──► PostgreSQL
 ```
 
-- **Caddy** is the only public service (ports 80/443). It gets and renews the HTTPS certificate on its own and passes live-queue streams through unbuffered.
-- **NextIn** isn't exposed directly; only Caddy can reach it.
-- **PostgreSQL** keeps its data in a Docker volume, so it survives restarts and redeploys.
-- **Secrets** live only in a `.env` file on the server (template: `deploy/.env.server.example`), never in git.
+- **Caddy** is the only public service (ports 80/443). It gets and renews a Let's Encrypt certificate on its own, serves the React app (with a fallback to `index.html` for page routes), and passes `/api`, including the live-queue streams, through to Spring Boot unbuffered.
+- **Spring Boot and PostgreSQL** are reachable only inside Docker's network. PostgreSQL keeps its data in a volume, so it survives redeploys.
+- **Memory limits** (JVM heap, Postgres buffers, container limits) are sized for a 1 GB Always Free VM, and the setup script adds 2 GB of swap.
+- **Built on your machine, not the server:** a 1 GB VM can't run Maven, so `deploy/deploy.sh` builds the jar and the web app locally and uploads only the results.
+- **Secrets are generated on the server** on the first deploy (database password, JWT secret, admin password) and stay in `~/nextin/.env` there, never in git. The Gemini key is copied from your local `.env` over SSH.
 
-On a fresh Ubuntu VM:
+To deploy (and to redeploy after changes), from Git Bash in the repo:
 
 ```bash
-git clone https://github.com/vipul080/NextIn.git && cd NextIn
-bash deploy/server-setup.sh          # Docker + opens ports 80/443 in the VM firewall
-# log out and back in, then:
-cp deploy/.env.server.example .env   # fill in DOMAIN, passwords, keys
-docker compose up -d --build
+deploy/deploy.sh ubuntu@<vm-ip> ~/.ssh/<your-key>
 ```
 
-On Oracle Cloud, also allow TCP 80 and 443 in the subnet's Security List. Without a domain, `DOMAIN` can be the VM's IP through sslip.io (e.g. `140-238-1-2.sslip.io`), which still gets a real HTTPS certificate. With `APP_DEMO_DATA=true`, the first start creates two sample clinics.
-
-To update after a `git push`: `git pull && docker compose up -d --build`.
+The site comes up at `https://<ip-with-dashes>.sslip.io` (a free hostname that still gets a real HTTPS certificate). On Oracle Cloud, also allow TCP 80 and 443 in the subnet's Security List. The first start creates two sample clinics (`APP_DEMO_DATA=true`), and the admin login is `admin@nextin.demo` with the password from `~/nextin/.env` on the server.
 
 ## Roadmap
 
@@ -203,5 +201,5 @@ To update after a `git push`: `git pull && docker compose up -d --build`.
 - [x] Multilingual AI booking assistant (Spring AI + Gemini): routes a patient's request to the right doctor, books after confirmation, never diagnoses, and sends emergencies straight to emergency care
 - [x] React web app for patients and reception
 - [ ] Book through WhatsApp (webhooks, idempotent message handling)
-- [x] Docker image, and production setup with Docker Compose (Caddy HTTPS + PostgreSQL) on a Linux VM
+- [x] Docker image, and production setup with Docker Compose (Caddy HTTPS + PostgreSQL) on a 1 GB Oracle Cloud VM
 - [ ] Integration tests with Testcontainers, run in CI

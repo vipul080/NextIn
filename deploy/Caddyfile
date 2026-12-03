@@ -1,6 +1,23 @@
-# Caddy gets a free Let's Encrypt certificate for DOMAIN on first start and renews it automatically.
-# Live-queue streams (text/event-stream) are passed through without buffering.
-{$DOMAIN} {
-	encode gzip
-	reverse_proxy app:8080
+# SITE_ADDRESS is a hostname (e.g. 140-238-1-2.sslip.io) for automatic HTTPS, or ":80" for plain HTTP.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# API (including the live-queue streams, which Caddy passes through unbuffered) goes to Spring Boot
+	handle /api/* {
+		reverse_proxy nextin-app:8080
+	}
+
+	# Everything else is the React app; unknown paths fall back to index.html so links and refreshes work
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
 }

@@ -1,0 +1,24 @@
+# Optional: when this server also hosts another app that should be reached through NextIn's Caddy
+# (e.g. a second project in its own Compose stack). Enabled by adding to ~/nextin/.env on the server:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.shared-proxy.yml
+#   PROXY_NETWORK=<existing Docker network the other app is attached to>
+#   SHARED_SITE_ADDRESS=<its hostname>
+#   SHARED_SITE_UPSTREAM=<its container alias>:<port>
+
+services:
+  web:
+    networks:
+      - default
+      - shared
+    environment:
+      SHARED_SITE_ADDRESS: ${SHARED_SITE_ADDRESS:?missing SHARED_SITE_ADDRESS}
+      SHARED_SITE_UPSTREAM: ${SHARED_SITE_UPSTREAM:?missing SHARED_SITE_UPSTREAM}
+    volumes:
+      - ./Caddyfile.shared:/etc/caddy/Caddyfile.shared:ro
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.shared", "--adapter", "caddyfile"]
+
+networks:
+  shared:
+    external: true
+    name: ${PROXY_NETWORK:?missing PROXY_NETWORK}

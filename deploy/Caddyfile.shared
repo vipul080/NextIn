@@ -1,0 +1,7 @@
+# NextIn's own site, plus one more app on a shared Docker network (see docker-compose.shared-proxy.yml).
+import Caddyfile
+
+{$SHARED_SITE_ADDRESS} {
+	encode gzip
+	reverse_proxy {$SHARED_SITE_UPSTREAM}
+}
