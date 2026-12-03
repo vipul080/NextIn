@@ -4,6 +4,7 @@ import com.vipul.nextin.dto.BookTokenRequest;
 import com.vipul.nextin.dto.TokenPositionResponse;
 import com.vipul.nextin.dto.TokenResponse;
 import com.vipul.nextin.entity.*;
+import com.vipul.nextin.event.QueueChangedEvent;
 import com.vipul.nextin.exception.DoctorNotFoundException;
 import com.vipul.nextin.exception.InvalidTokenTransitionException;
 import com.vipul.nextin.exception.ResourceNotFoundException;
@@ -12,6 +13,7 @@ import com.vipul.nextin.repository.DoctorRepository;
 import com.vipul.nextin.repository.TokenCounterRepository;
 import com.vipul.nextin.repository.TokenRepository;
 import com.vipul.nextin.security.ClinicAccessGuard;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,17 +33,20 @@ public class TokenService {
     private final TokenCounterRepository tokenCounterRepository;
     private final DoctorRepository doctorRepository;
     private final ClinicAccessGuard clinicAccessGuard;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public TokenService(TokenRepository tokenRepository,
                         TokenCounterRepository tokenCounterRepository,
                         DoctorRepository doctorRepository,
                         ClinicAccessGuard clinicAccessGuard,
+                        ApplicationEventPublisher eventPublisher,
                         Clock clock) {
         this.tokenRepository = tokenRepository;
         this.tokenCounterRepository = tokenCounterRepository;
         this.doctorRepository = doctorRepository;
         this.clinicAccessGuard = clinicAccessGuard;
+        this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
 
@@ -64,6 +69,7 @@ public class TokenService {
 
         Token token = new Token(doctor, today, tokenNumber, request.patientName(), request.patientPhone());
         Token saved = tokenRepository.save(token);
+        queueChanged(doctorId);
         return TokenResponse.from(saved);
     }
 
@@ -91,6 +97,7 @@ public class TokenService {
                 .findFirstByDoctorIdAndQueueDateAndStatusOrderByTokenNumberAsc(doctorId, today, TokenStatus.WAITING)
                 .orElseThrow(() -> new ResourceNotFoundException("No patients are waiting for doctor " + doctorId));
         next.callIn(Instant.now(clock));
+        queueChanged(doctorId);
         return TokenResponse.from(next);
     }
 
@@ -101,6 +108,7 @@ public class TokenService {
     public TokenResponse complete(Long tokenId) {
         Token token = findTokenForStaff(tokenId);
         token.complete(Instant.now(clock));
+        queueChanged(token);
         return TokenResponse.from(token);
     }
 
@@ -108,6 +116,7 @@ public class TokenService {
     public TokenResponse skip(Long tokenId) {
         Token token = findTokenForStaff(tokenId);
         token.skip();
+        queueChanged(token);
         return TokenResponse.from(token);
     }
 
@@ -115,6 +124,7 @@ public class TokenService {
     public TokenResponse requeue(Long tokenId) {
         Token token = findTokenForStaff(tokenId);
         token.requeue();
+        queueChanged(token);
         return TokenResponse.from(token);
     }
 
@@ -126,6 +136,7 @@ public class TokenService {
             throw new AccessDeniedException("The phone number does not match this token");
         }
         token.cancel();
+        queueChanged(token);
         return TokenResponse.from(token);
     }
 
@@ -185,5 +196,14 @@ public class TokenService {
 
     private LocalDate today() {
         return LocalDate.now(clock);
+    }
+
+    // Announce the change; QueueChangeListener pushes it to phones once the transaction commits.
+    private void queueChanged(Long doctorId) {
+        eventPublisher.publishEvent(new QueueChangedEvent(doctorId));
+    }
+
+    private void queueChanged(Token token) {
+        queueChanged(token.getDoctor().getId());
     }
 }

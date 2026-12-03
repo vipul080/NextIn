@@ -4,7 +4,7 @@
 
 In small clinics and government hospital OPDs, patients often wait 2–4 hours after getting their number, with no idea when they'll be called. People miss their turns and the waiting area gets overcrowded. NextIn manages the clinic queue: a patient takes a token and can see their position and expected wait on their phone. The receptionist calls patients in, skips no-shows and re-queues late arrivals. Patients can arrive just in time instead of everyone crowding the clinic at once.
 
-> **Status:** in progress. The core queue (clinics, doctors, token booking, queue management) and staff login with role-based access work and are tested. Live updates and the AI assistant are next; see the [roadmap](#roadmap).
+> **Status:** in progress. The core queue (clinics, doctors, token booking, queue management), staff login with role-based access, and live queue updates work and are tested. The AI assistant and WhatsApp booking are next; see the [roadmap](#roadmap).
 
 ## Tech stack
 
@@ -46,6 +46,15 @@ Roles are checked in `SecurityConfig` (which endpoints a role may call). Clinic 
 - **First admin:** created on startup from `ADMIN_EMAIL` / `ADMIN_PASSWORD` if no admin exists; admins can't be created through the API.
 - `401` = not logged in or invalid token, `403` = logged in but not allowed, both in the same JSON error format as every other error.
 
+### Live queue updates (Server-Sent Events)
+A patient's page opens `GET /api/doctors/{doctorId}/queue/stream` once and the connection stays open; every time the queue changes, the server pushes the new state, so there is no refreshing or polling.
+
+1. `TokenService` publishes a `QueueChangedEvent` whenever a booking, call-in, completion, skip, re-queue or cancellation happens.
+2. `QueueChangeListener` is a `@TransactionalEventListener`, so it runs **only after the transaction commits**. A change that rolls back (e.g. a `@Version` conflict) is never announced.
+3. It builds a snapshot (now serving, waiting token numbers, average consult time) and `QueueStreamRegistry` sends it to every open connection for that doctor. No patient names are sent; each phone works out its own position from its token number.
+
+A heartbeat comment every 25 seconds keeps mobile networks from closing idle connections, and closed connections are removed automatically.
+
 ### Other choices
 - **Flyway owns the schema** (versioned SQL migrations); Hibernate runs with `ddl-auto: validate` and only checks that entities match the tables.
 - **DTOs (Java records) at the API boundary**: entities never leave the service layer, and requests are validated with Bean Validation.
@@ -64,6 +73,7 @@ Roles are checked in `SecurityConfig` (which endpoints a role may call). Clinic 
 | `GET` | `/api/tokens/{tokenId}/position` | Public | Position, now serving, people ahead, estimated wait |
 | `GET` | `/api/tokens?phone=...` | Public | A patient's tokens for today |
 | `POST` | `/api/tokens/{tokenId}/cancel` | Public + phone | Cancel a waiting token (body: `{"patientPhone": "..."}`) |
+| `GET` | `/api/doctors/{doctorId}/queue/stream` | Public | Live queue updates (Server-Sent Events) |
 | `GET` | `/api/doctors/{doctorId}/queue` | Staff of that clinic | Today's active queue for a doctor |
 | `POST` | `/api/doctors/{doctorId}/queue/call-next` | Staff of that clinic | Call in the next waiting patient |
 | `POST` | `/api/tokens/{tokenId}/complete` | Staff of that clinic | Finish a consultation |
@@ -121,6 +131,7 @@ Content-Type: application/json
 - [x] Clinics and doctors
 - [x] Token booking with concurrency control, queue management, wait estimate
 - [x] Staff login with JWT, roles (admin / receptionist / doctor) and per-clinic access
-- [ ] Live queue updates over WebSocket or SSE, Redis for the live queue
+- [x] Live queue updates over Server-Sent Events, sent only after commit
+- [ ] Multiple app instances: share live updates through Redis pub/sub
 - [ ] Multilingual AI booking assistant (Spring AI): routes a patient's request to the right speciality and books after confirmation; never diagnoses, and sends emergencies straight to emergency care
 - [ ] Integration tests with Testcontainers, Docker setup

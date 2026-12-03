@@ -4,11 +4,14 @@ import com.vipul.nextin.dto.BookTokenRequest;
 import com.vipul.nextin.dto.CancelTokenRequest;
 import com.vipul.nextin.dto.TokenPositionResponse;
 import com.vipul.nextin.dto.TokenResponse;
+import com.vipul.nextin.service.QueueStreamRegistry;
 import com.vipul.nextin.service.TokenService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -17,9 +20,11 @@ import java.util.List;
 public class TokenController {
 
     private final TokenService tokenService;
+    private final QueueStreamRegistry queueStreamRegistry;
 
-    public TokenController(TokenService tokenService) {
+    public TokenController(TokenService tokenService, QueueStreamRegistry queueStreamRegistry) {
         this.tokenService = tokenService;
+        this.queueStreamRegistry = queueStreamRegistry;
     }
 
     // --- Patient side ---
@@ -45,6 +50,12 @@ public class TokenController {
     public ResponseEntity<TokenResponse> cancel(@PathVariable Long tokenId,
                                                 @Valid @RequestBody CancelTokenRequest request) {
         return ResponseEntity.ok(tokenService.cancel(tokenId, request.patientPhone()));
+    }
+
+    // Live updates: the connection stays open and a "queue" event arrives every time this doctor's queue changes.
+    @GetMapping(value = "/doctors/{doctorId}/queue/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamQueue(@PathVariable Long doctorId) {
+        return queueStreamRegistry.subscribe(doctorId);
     }
 
     // --- Reception / doctor side ---
