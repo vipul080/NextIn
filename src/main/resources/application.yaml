@@ -2,21 +2,31 @@ spring:
   application:
     name: NextIn
 
+  # Local defaults; a host like Render passes DB_HOST, DB_PORT, DB_NAME, DB_USERNAME and DB_PASSWORD.
   datasource:
-    url: jdbc:postgresql://localhost:5432/nextin
-    username: nextin
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:nextin}
+    username: ${DB_USERNAME:nextin}
     password: ${DB_PASSWORD}
 
   jpa:
+    # Off: otherwise every request keeps a database connection until it ends, and a live-queue
+    # stream (SSE) never ends, so a few watching phones would use up the whole connection pool.
+    open-in-view: false
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: ${SHOW_SQL:true}   # handy locally, too noisy in production
     properties:
       hibernate:
         format_sql: true
 
   config:
     import: optional:file:.env[.properties]
+
+  # Live-queue streams stay open for minutes. QueueStreamRegistry gives each one its own 30-minute
+  # limit, so turn off the global async timeout instead of letting it close streams early.
+  mvc:
+    async:
+      request-timeout: -1
 
   # Staff log in through our own /api/auth/login with JWTs, so turn off Spring Boot's
   # built-in default user (otherwise it prints a "generated security password" on startup).
@@ -41,7 +51,7 @@ spring:
             temperature: 0.2
 
 server:
-  port: 8081
+  port: ${PORT:8081}   # hosts like Render set PORT
 
 app:
   jwt:
@@ -51,3 +61,5 @@ app:
     # Used once, to create the first admin account if none exists.
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
+  # true: on an empty database, create a demo clinic with doctors (for the public demo only)
+  demo-data: ${APP_DEMO_DATA:false}

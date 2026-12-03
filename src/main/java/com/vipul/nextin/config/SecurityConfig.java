@@ -32,6 +32,8 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/error").permitAll()
+                        // The web app itself (HTML, JS, CSS, logo, page routes) is public; only /api is protected.
+                        .requestMatchers(request -> !request.getRequestURI().startsWith("/api/")).permitAll()
 
                         // Public: staff login, browsing clinics and doctors, and the patient side
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()

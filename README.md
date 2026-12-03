@@ -1,6 +1,8 @@
+<p align="center"><img src="frontend/public/logo.svg" alt="NextIn logo" width="88" /></p>
+
 # NextIn
 
-**A queue-token backend for clinics and OPDs, so patients can wait at home instead of in a crowded waiting room.**
+**A clinic queue system (Spring Boot backend + React web app), so patients can wait at home instead of in a crowded waiting room.**
 
 In small clinics and government hospital OPDs, patients often wait 2–4 hours after getting their number, with no idea when they'll be called. People miss their turns and the waiting area gets overcrowded. NextIn manages the clinic queue: a patient takes a token and can see their position and expected wait on their phone. The receptionist calls patients in, skips no-shows and re-queues late arrivals. Patients can arrive just in time instead of everyone crowding the clinic at once.
 
@@ -8,7 +10,9 @@ In small clinics and government hospital OPDs, patients often wait 2–4 hours a
 
 ## Tech stack
 
-Java 21 · Spring Boot 4 · Spring Security · JWT (jjwt) · Spring AI + Google Gemini · Spring Data JPA (Hibernate) · PostgreSQL · Flyway · Bean Validation · Maven
+**Backend:** Java 21 · Spring Boot 4 · Spring Security · JWT (jjwt) · Spring AI + Google Gemini · Spring Data JPA (Hibernate) · PostgreSQL · Flyway · Bean Validation · Maven
+
+**Web app** (`frontend/`): React · Vite · Tailwind CSS · React Router. Pages: home, clinic page with the AI assistant and doctors' queues, a live token page, "find my token", staff login, and a live reception dashboard (call next, complete, skip, requeue).
 
 ## Design highlights
 
@@ -75,6 +79,7 @@ The server keeps no conversation state: the app sends the last few turns with ea
 - **Consistent error responses** from one `@RestControllerAdvice`: 400 validation errors with per-field messages, 404 not found, 409 conflicts, and a generic 500 that logs the real cause without exposing it.
 - **"Today" follows the clinic's time zone** through an injected `Clock` (Asia/Kolkata), not the server's.
 - **N+1 avoided** on the patient's token lookup with `@EntityGraph`.
+- **`open-in-view` turned off.** Spring Boot's default keeps a database connection for the whole request, and a live-queue stream never ends, so a handful of watching phones used up the connection pool (found while building the web app). With it off, connections are held only inside transactions; tested with 30 open streams against a pool of 10. The AI call also runs outside any transaction, so waiting for the model never holds a connection.
 
 ## API
 
@@ -140,6 +145,53 @@ Content-Type: application/json
    ./mvnw spring-boot:run
    ```
    Flyway creates the tables on first start. The API runs on `http://localhost:8081`.
+4. Start the web app (needs Node.js 20+), in a second terminal:
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+   Open `http://localhost:5173`. The dev server forwards `/api` calls to the backend on port 8081; if your backend runs elsewhere, start it with `NEXTIN_API=http://localhost:PORT npm run dev`.
+
+Photos in the web app are from [Unsplash](https://unsplash.com) (Unsplash License) and are credited in the app's footer.
+
+## Running with Docker
+
+The `Dockerfile` builds the React app, puts it inside the Spring Boot jar, and runs it on a small JRE image as a non-root user, so the whole app is one container on one port:
+
+```bash
+docker build -t nextin .
+docker run -p 8080:8080 --env-file .env -e DB_HOST=host.docker.internal nextin
+```
+
+Then open `http://localhost:8080`. Page routes like `/clinics/1` are served by the backend as the React app, so direct links and refreshes work.
+
+## Deploying (one Linux VM, e.g. Oracle Cloud Always Free)
+
+`docker-compose.yml` runs the whole production setup on a single server:
+
+```
+Internet ──HTTPS──► Caddy (automatic Let's Encrypt certificate) ──► NextIn ──► PostgreSQL
+```
+
+- **Caddy** is the only public service (ports 80/443). It gets and renews the HTTPS certificate on its own and passes live-queue streams through unbuffered.
+- **NextIn** isn't exposed directly; only Caddy can reach it.
+- **PostgreSQL** keeps its data in a Docker volume, so it survives restarts and redeploys.
+- **Secrets** live only in a `.env` file on the server (template: `deploy/.env.server.example`), never in git.
+
+On a fresh Ubuntu VM:
+
+```bash
+git clone https://github.com/vipul080/NextIn.git && cd NextIn
+bash deploy/server-setup.sh          # Docker + opens ports 80/443 in the VM firewall
+# log out and back in, then:
+cp deploy/.env.server.example .env   # fill in DOMAIN, passwords, keys
+docker compose up -d --build
+```
+
+On Oracle Cloud, also allow TCP 80 and 443 in the subnet's Security List. Without a domain, `DOMAIN` can be the VM's IP through sslip.io (e.g. `140-238-1-2.sslip.io`), which still gets a real HTTPS certificate. With `APP_DEMO_DATA=true`, the first start creates two sample clinics.
+
+To update after a `git push`: `git pull && docker compose up -d --build`.
 
 ## Roadmap
 
@@ -149,5 +201,7 @@ Content-Type: application/json
 - [x] Live queue updates over Server-Sent Events, sent only after commit
 - [ ] Multiple app instances: share live updates through Redis pub/sub
 - [x] Multilingual AI booking assistant (Spring AI + Gemini): routes a patient's request to the right doctor, books after confirmation, never diagnoses, and sends emergencies straight to emergency care
+- [x] React web app for patients and reception
 - [ ] Book through WhatsApp (webhooks, idempotent message handling)
-- [ ] Integration tests with Testcontainers, Docker setup
+- [x] Docker image, and production setup with Docker Compose (Caddy HTTPS + PostgreSQL) on a Linux VM
+- [ ] Integration tests with Testcontainers, run in CI

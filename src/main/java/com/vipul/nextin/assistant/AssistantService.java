@@ -15,7 +15,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -89,7 +88,9 @@ public class AssistantService {
         this.clock = clock;
     }
 
-    @Transactional(readOnly = true)
+    // Deliberately NOT @Transactional: the AI call takes seconds, and a transaction here would hold a
+    // database connection the whole time. Each repository call below runs in its own short transaction,
+    // and only plain fields are read (no lazy relations), so nothing needs an open session.
     public AssistantResponse handle(Long clinicId, AssistantRequest request) {
         if (!clinicRepository.existsById(clinicId)) {
             throw new ClinicNotFoundException(clinicId);

@@ -1,0 +1,13 @@
+# Secrets must never end up in an image
+.env
+.env.*
+!.env.example
+
+.git
+.idea
+*.iml
+target
+HELP.md
+*.log
+frontend/node_modules
+frontend/dist
